@@ -24,7 +24,7 @@ jobs:
       - name: Run unit tests
         run: ruby -Ilib test/sparkray_test.rb
       - name: Configure RubyGems Trusted Publishing credentials
-        uses: rubygems/configure-rubygems-credentials@v1
+        uses: rubygems/configure-rubygems-credentials@44354d1a44d128dcb972f40e303d154df1d01577
         with:
           owner: "259992"
       - name: Build and push gem
