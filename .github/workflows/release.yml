@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
   id-token: write
 
 jobs:
@@ -23,5 +23,11 @@ jobs:
         run: ruby -e 'require "minitest/autorun"' || gem install minitest
       - name: Run unit tests
         run: ruby -Ilib test/sparkray_test.rb
-      - name: Build and push gem via OIDC
-        uses: rubygems/release-gem@v1
+      - name: Configure RubyGems Trusted Publishing credentials
+        uses: rubygems/configure-rubygems-credentials@v1
+        with:
+          owner: "259992"
+      - name: Build and push gem
+        run: |
+          gem build sparkray.gemspec
+          gem push sparkray-*.gem
