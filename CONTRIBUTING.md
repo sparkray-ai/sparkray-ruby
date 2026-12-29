@@ -5,7 +5,8 @@ Thank you for your interest in improving the official SparkRay Ruby SDK.
 ## Getting Started
 
 ```bash
-ruby -Ilib test/sparkray_test.rb
+bundle install
+bundle exec ruby -Ilib test/sparkray_test.rb
 gem build sparkray.gemspec
 ```
 

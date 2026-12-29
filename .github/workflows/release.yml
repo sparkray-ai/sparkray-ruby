@@ -7,22 +7,26 @@ on:
 
 permissions:
   contents: read
-  id-token: write
 
 jobs:
   release:
+    permissions:
+      contents: read
+      id-token: write
     runs-on: ubuntu-latest
     environment: rubygems
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: ruby/setup-ruby@v1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ruby/setup-ruby@34b365e1e32b15356c6b9ac5c747c8bcfc9ffd5b  # v1.353.0
         with:
           ruby-version: "3.3"
-      - name: Ensure minitest is available
-        run: ruby -e 'require "minitest/autorun"' || gem install minitest
+      - name: Install locked test dependencies
+        run: BUNDLE_FROZEN=true bundle install
       - name: Run unit tests
-        run: ruby -Ilib test/sparkray_test.rb
+        run: bundle exec ruby -Ilib test/sparkray_test.rb
       - name: Configure RubyGems Trusted Publishing credentials
         uses: rubygems/configure-rubygems-credentials@44354d1a44d128dcb972f40e303d154df1d01577
         with:

@@ -190,4 +190,93 @@ class SparkRayClientTest < Minitest::Test
   ensure
     server&.close
   end
+
+  def test_model_and_task_ids_are_single_path_segments
+    server = MockHTTPServer.new { [200, {}, {}] }
+    client = SparkRay::Client.new(api_key: "test", base_url: "#{server.base_url}/proxy///")
+    client.get_model("family/v 1+%")
+    client.get_task("a/b ?#")
+    assert_equal ["/proxy/v1/models/family%2Fv%201%2B%25", "/proxy/v1/tasks/a%2Fb%20%3F%23"],
+                 server.requests.map { |req| req[:path] }
+    ["", ".", ".."].each { |id| assert_raises(ArgumentError) { client.get_task(id) } }
+    assert_equal 2, server.requests.length
+  ensure
+    server&.close
+  end
+
+  def test_blank_idempotency_keys_are_generated_per_submission
+    server = MockHTTPServer.new { [202, {}, { taskId: "t" }] }
+    client = SparkRay::Client.new(api_key: "test", base_url: server.base_url)
+    tasks = [nil, "  "].map { |key| client.create_task(model: "m", idempotency_key: key) }
+    keys = server.requests.map { |req| req[:headers]["idempotency-key"] }
+    assert_equal keys, tasks.map { |task| task["idempotencyKey"] }
+    assert_equal 2, keys.uniq.size
+    keys.each do |key|
+      assert_match(/\A[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\z/, key)
+    end
+  ensure
+    server&.close
+  end
+
+  def test_gateway_failure_does_not_replay_create_or_display_raw_body
+    server = MockHTTPServer.new { [503, { "X-SparkRay-Request-Id" => "r503" }, "<html>private details</html>"] }
+    client = SparkRay::Client.new(api_key: "test", base_url: server.base_url)
+    error = assert_raises(SparkRay::APIError) { client.create_task(model: "m", idempotency_key: "  reuse  ") }
+    assert_equal "HTTP 503", error.message
+    assert_equal "r503", error.request_id
+    assert_equal ["reuse"], server.requests.map { |req| req[:headers]["idempotency-key"] }
+  ensure
+    server&.close
+  end
+
+  def test_diagnostics_redact_echoed_key_even_for_a_string_error
+    marker = "private-test-marker"
+    server = MockHTTPServer.new do |req|
+      [401, {}, { error: "invalid #{req[:headers]['authorization']}" }]
+    end
+    client = SparkRay::Client.new(api_key: marker, base_url: server.base_url)
+    error = assert_raises(SparkRay::APIError) { client.list_models }
+    assert_equal 401, error.status
+    assert_includes error.message, "invalid"
+    refute_includes error.to_s, marker
+    refute_includes client.inspect, marker
+  ensure
+    server&.close
+  end
+
+  def test_quote_rejection_in_a_success_response_cannot_trigger_a_paid_call
+    server = MockHTTPServer.new do
+      [200, {}, { code: 429, msg: "try later", data: { amountUsd: "0.01", currency: "USD" } }]
+    end
+    client = SparkRay::Client.new(api_key: "test", base_url: server.base_url)
+    error = assert_raises(SparkRay::APIError) { client.create_guarded_task(model: "m", max_cost_usd: "0.05") }
+    assert_equal "try later", error.message
+    assert_equal ["/api/v1/jobs/quote"], server.requests.map { |req| req[:path] }
+  ensure
+    server&.close
+  end
+
+  def test_expired_wait_does_not_start_a_poll
+    server = MockHTTPServer.new { [200, {}, { state: "running" }] }
+    client = SparkRay::Client.new(api_key: "test", base_url: server.base_url)
+    error = assert_raises(SparkRay::WaitTimeoutError) { client.wait_for_task("resume", timeout: 0) }
+    assert_equal "resume", error.task_id
+    assert_empty server.requests
+  ensure
+    server&.close
+  end
+
+  def test_failed_poll_preserves_the_task_and_redacts_the_message
+    server = MockHTTPServer.new do
+      [200, {}, { state: "failed", error: { message: "rejected private-test-marker" } }]
+    end
+    client = SparkRay::Client.new(api_key: "private-test-marker", base_url: server.base_url)
+    error = assert_raises(SparkRay::TaskFailedError) { client.wait_for_task("task-7") }
+    assert_equal "task-7", error.task_id
+    assert_equal "failed", error.record["state"]
+    refute_includes error.message, "private-test-marker"
+    assert_equal 1, server.requests.length
+  ensure
+    server&.close
+  end
 end

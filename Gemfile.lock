@@ -1,0 +1,27 @@
+PATH
+  remote: .
+  specs:
+    sparkray (0.1.0)
+
+GEM
+  remote: https://rubygems.org/
+  specs:
+    bigdecimal (4.1.4)
+    minitest (5.27.0)
+
+PLATFORMS
+  ruby
+  x86_64-linux
+
+DEPENDENCIES
+  bigdecimal
+  minitest (~> 5.25)
+  sparkray!
+
+CHECKSUMS
+  bigdecimal (4.1.4) sha256=786b23cdc1f7d300c68400d618781cf8c812a5eceb657e7792774569a8cae593
+  minitest (5.27.0) sha256=2d3b17f8a36fe7801c1adcffdbc38233b938eb0b4966e97a6739055a45fa77d5
+  sparkray (0.1.0)
+
+BUNDLED WITH
+   2.6.9

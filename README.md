@@ -17,6 +17,7 @@ Or in your `Gemfile`:
 
 ```ruby
 gem "sparkray", "~> 0.1.0"
+gem "bigdecimal" # Required under Bundler on Ruby 3.4 and later.
 ```
 
 ## Quick Start
@@ -63,7 +64,8 @@ puts completion.dig("choices", 0, "message", "content")
 ## Development
 
 ```bash
-ruby -Ilib test/sparkray_test.rb
+bundle install
+bundle exec ruby -Ilib test/sparkray_test.rb
 gem build sparkray.gemspec
 ```
 

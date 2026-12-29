@@ -3,6 +3,7 @@
 require "json"
 require "net/http"
 require "securerandom"
+require "timeout"
 require "uri"
 
 module SparkRay
@@ -21,6 +22,10 @@ module SparkRay
       @timeout = timeout
     end
 
+    def inspect
+      "#<#{self.class}>"
+    end
+
     # GET /v1/models (free, read-only)
     def list_models
       request("GET", "/v1/models")
@@ -28,7 +33,7 @@ module SparkRay
 
     # GET /v1/models/{encodedModel}
     def get_model(model_id)
-      encoded = URI.encode_www_form_component(model_id.to_s)
+      encoded = path_segment(model_id)
       request("GET", "/v1/models/#{encoded}")
     end
 
@@ -43,13 +48,14 @@ module SparkRay
 
     # POST /api/v1/jobs/quote (free, read-only)
     def quote_job(model:, input: {})
-      raw = request("POST", "/api/v1/jobs/quote", body: { model: model, input: input })
+      raw = request("POST", "/api/v1/jobs/quote", body: { model: model, input: input }, job_envelope: true)
       raw.is_a?(Hash) && raw["data"].is_a?(Hash) ? raw["data"] : raw
     end
 
     # POST /v1/tasks (paid)
     def create_task(model:, input: {}, expected_cost: nil, idempotency_key: nil)
-      key = (idempotency_key || SecureRandom.uuid).to_s
+      key = idempotency_key.to_s.strip
+      key = SecureRandom.uuid if key.empty?
       payload = { model: model, input: input }
       payload[:expectedCost] = expected_cost unless expected_cost.nil?
 
@@ -77,35 +83,55 @@ module SparkRay
 
     # GET /v1/tasks/{taskId}
     def get_task(task_id)
-      encoded = URI.encode_www_form_component(task_id.to_s)
+      encoded = path_segment(task_id)
       request("GET", "/v1/tasks/#{encoded}")
     end
 
     # Poll GET /v1/tasks/{taskId} until terminal state or timeout
     def wait_for_task(task_id, poll_interval: 2.0, timeout: 120.0)
+      raise WaitTimeoutError, task_id unless timeout.positive?
+
       deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout
       loop do
-        record = get_task(task_id)
+        remaining = deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC)
+        raise WaitTimeoutError, task_id unless remaining.positive?
+
+        record = Timeout.timeout(remaining, WaitTimeoutError, task_id) { get_task(task_id) }
         state = record["state"].to_s.downcase
         if TERMINAL_STATES.include?(state) || record["settled"] == true
           if state == "failed"
-            msg = record.dig("error", "message") || "Task failed"
+            msg = error_message(record, "Task failed")
             raise TaskFailedError.new(task_id, msg, record: record)
           end
           return record
         end
 
-        if Process.clock_gettime(Process::CLOCK_MONOTONIC) >= deadline
-          raise WaitTimeoutError, task_id
-        end
+        remaining = deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC)
+        raise WaitTimeoutError, task_id unless remaining.positive?
 
-        sleep(poll_interval)
+        sleep([poll_interval, remaining].min)
       end
     end
 
     private
 
-    def request(method, path, body: nil, headers: {})
+    def path_segment(value)
+      id = value.to_s
+      raise ArgumentError, "Expected a non-empty path segment" if id.strip.empty? || %w[. ..].include?(id)
+
+      URI.encode_www_form_component(id).gsub("+", "%20")
+    end
+
+    def error_message(parsed, fallback)
+      return fallback unless parsed.is_a?(Hash)
+
+      error = parsed["error"]
+      detail = error.is_a?(Hash) ? error["message"] : error
+      message = [detail, parsed["message"], parsed["msg"]].find { |v| v.is_a?(String) && !v.strip.empty? }
+      message ? message.gsub(@api_key, "[redacted]") : fallback
+    end
+
+    def request(method, path, body: nil, headers: {}, job_envelope: false)
       uri = URI.parse("#{@base_url}#{path}")
       http = Net::HTTP.new(uri.host, uri.port)
       http.use_ssl = uri.scheme == "https"
@@ -131,17 +157,14 @@ module SparkRay
 
       res = http.request(req)
       status = res.code.to_i
-      request_id = res["x-request-id"]
+      request_id = res["x-sparkray-request-id"] || res["x-request-id"]
       parsed = parse_json_safe(res.body)
+      job_failed = job_envelope && parsed.is_a?(Hash) && parsed.key?("code") && parsed["code"].to_s != "200"
 
-      unless status >= 200 && status < 300
-        message = if parsed.is_a?(Hash)
-                    parsed.dig("error", "message") || parsed["message"] || res.body
-                  else
-                    res.body
-                  end
+      if !status.between?(200, 299) || job_failed
+        fallback = job_failed ? "Quote request failed" : "HTTP #{status}"
         raise APIError.new(
-          message.to_s.empty? ? "HTTP #{status}" : message.to_s,
+          error_message(parsed, fallback),
           status: status,
           request_id: request_id,
           body: parsed
