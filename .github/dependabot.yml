@@ -8,3 +8,7 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    # Minitest 6 requires Ruby 3.2. Keep weekly updates compatible with the 3.1 floor.
+    ignore:
+      - dependency-name: "minitest"
+        update-types: ["version-update:semver-major"]
